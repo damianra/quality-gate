@@ -151,3 +151,72 @@ def test_fr_c3_related_head_file_cap(tmp_path: Path, monkeypatch) -> None:
     ctx = scope.build_pr_context(str(tmp_path), files, "")
     assert len(ctx["related_files"]) == 2
     assert len(ctx["related_heads"]) == 1
+
+
+def test_symlink_changed_file_not_read(tmp_path: Path) -> None:
+    """R2: a PR-added symlink must not smuggle host files into the prompt."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("TOP-SECRET-HOST-DATA\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "leak.txt").symlink_to(outside / "secret.txt")
+
+    files = [{"filename": "leak.txt", "status": "modified", "additions": 1,
+              "deletions": 0, "changes": 1}]
+    ctx = scope.build_pr_context(str(repo), files, "")
+    assert "TOP-SECRET-HOST-DATA" not in str(ctx["file_contents"])
+    assert "leak.txt" not in ctx["file_contents"]
+
+
+def test_dotdot_changed_file_not_read(tmp_path: Path) -> None:
+    """R2: ``..`` segments in diff filenames stay inside the repo."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (tmp_path / "secret.txt").write_text("TOP-SECRET-HOST-DATA\n")
+
+    files = [{"filename": "../secret.txt", "status": "modified",
+              "additions": 1, "deletions": 0, "changes": 1}]
+    ctx = scope.build_pr_context(str(repo), files, "")
+    assert "TOP-SECRET-HOST-DATA" not in str(ctx["file_contents"])
+
+
+def test_agents_doc_symlink_not_read(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "secret.md"
+    outside.write_text("TOP-SECRET-HOST-DATA\n")
+    (repo / "AGENTS.md").symlink_to(outside)
+
+    ctx = scope.build_pr_context(str(repo), [], "")
+    assert ctx["agents_doc"] is None
+
+
+def test_find_dependents_skips_symlinks(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _write(repo, "src/a.ts", "export const a = 1;\n")
+    outside = tmp_path / "outside.ts"
+    outside.write_text('import "./src/a";\nTOP-SECRET-HOST-DATA\n')
+    (repo / "evil.ts").symlink_to(outside)
+
+    deps = scope.find_dependents(str(repo), ["src/a.ts"])
+    assert deps == []
+
+
+def test_related_head_symlink_not_read(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _write(repo, "a.ts", "export const a = 1;\n")
+    outside = tmp_path / "outside.ts"
+    outside.write_text("TOP-SECRET-HOST-DATA\n")
+    # a symlink at a path that find_dependents will not scan on py3.13
+    # (rglob does not yield it) — cover the related_heads read directly.
+    _write(repo, "b.ts", 'import "./a";\n')
+    (repo / "b.ts").unlink()
+    (repo / "b.ts").symlink_to(outside)
+
+    files = [{"filename": "a.ts", "status": "modified", "additions": 1,
+              "deletions": 0, "changes": 1}]
+    ctx = scope.build_pr_context(str(repo), files, "")
+    assert "TOP-SECRET-HOST-DATA" not in str(ctx["related_heads"])

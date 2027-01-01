@@ -53,6 +53,22 @@ _SKIP_DIRS = {
 _MAX_SCAN_FILES = 5000
 
 
+def inside_repo(repo: Path, path: Path) -> Path | None:
+    """``path`` resolved, or ``None`` when it escapes ``repo``.
+
+    PR-controlled trees can carry symlinks (leaf or parent) and diff
+    filenames can carry ``..`` segments — resolving and anchoring to the
+    resolved repo root keeps reads inside the clone.
+    """
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):
+        return None
+    if not resolved.is_relative_to(repo):
+        return None
+    return resolved
+
+
 def _module_stems(path: str) -> set[str]:
     """Specifiers that could resolve to ``path`` (relative or package)."""
     p = Path(path)
@@ -76,7 +92,7 @@ def _imports_target(spec: str, targets: set[str]) -> bool:
 
 def find_dependents(repo_path: str, changed_files: list[str]) -> list[str]:
     """Repo files outside the diff that directly import a changed file."""
-    repo = Path(repo_path)
+    repo = Path(repo_path).resolve()
     targets: set[str] = set()
     for f in changed_files:
         targets |= _module_stems(f)
@@ -89,16 +105,19 @@ def find_dependents(repo_path: str, changed_files: list[str]) -> list[str]:
     for path in sorted(repo.rglob("*")):
         if scanned >= _MAX_SCAN_FILES or len(dependents) >= config.SCOPE_MAX_FILES:
             break
-        if not path.is_file() or path.suffix not in _SCAN_EXTS:
-            continue
         if any(seg in _SKIP_DIRS for seg in path.parts):
             continue
         rel = path.relative_to(repo).as_posix()
         if rel in changed:
             continue
+        resolved = inside_repo(repo, path)
+        if resolved is None or not resolved.is_file():
+            continue
+        if resolved.suffix not in _SCAN_EXTS:
+            continue
         scanned += 1
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = resolved.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         specs = [m.group("spec") for m in _QUOTED_SPEC_RE.finditer(text)]
@@ -108,7 +127,7 @@ def find_dependents(repo_path: str, changed_files: list[str]) -> list[str]:
             for spec in m.groups()
             if spec
         ]
-        ext = path.suffix
+        ext = resolved.suffix
         if ext == ".go":
             specs += [m.group(1) for m in _GO_IMPORT_RE.finditer(text)]
         elif ext == ".rs":
@@ -142,15 +161,15 @@ def build_pr_context(
     excerpts (FR-C3). Hard limits: ``SCOPE_MAX_FILES`` files and
     ``SCOPE_MAX_CHARS`` total characters.
     """
-    repo = Path(repo_path)
+    repo = Path(repo_path).resolve()
     changed_names = [f["filename"] for f in files]
     related = find_dependents(repo_path, changed_names)
 
     agents_doc = None
     for name in ("AGENTS.md", "CLAUDE.md"):
-        doc_path = repo / name
+        doc_path = inside_repo(repo, repo / name)
         try:
-            if doc_path.is_file():
+            if doc_path is not None and doc_path.is_file():
                 agents_doc = doc_path.read_text(
                     encoding="utf-8", errors="replace")[
                     : config.PROMPT_MAX_AGENTS_CHARS]
@@ -173,7 +192,9 @@ def build_pr_context(
         rel = f["filename"]
         if f.get("status") == "removed":
             continue  # deleted files have no current content to attach
-        path = repo / rel
+        path = inside_repo(repo, repo / rel)
+        if path is None:
+            continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -190,8 +211,11 @@ def build_pr_context(
     for rel in related[: config.RELATED_HEAD_FILES]:
         if budget <= 0:
             break
+        path = inside_repo(repo, repo / rel)
+        if path is None:
+            continue
         try:
-            head = (repo / rel).read_text(
+            head = path.read_text(
                 encoding="utf-8", errors="replace")
         except OSError:
             continue
