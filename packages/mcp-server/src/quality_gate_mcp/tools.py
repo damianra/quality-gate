@@ -288,6 +288,18 @@ _INJECTION_RES = [
 ]
 
 
+def injection_match_spans(line: str) -> list[tuple[int, int]]:
+    """(start, end) spans of every injection-pattern match on a line.
+
+    The pattern-def downgrade needs full match extents: a directive
+    split across two compiled literals at a keyword-group gap still
+    matches on the raw line, and per-literal inspection cannot see it.
+    """
+    return sorted(
+        (m.start(), m.end()) for rx in _INJECTION_RES
+        for m in rx.finditer(line))
+
+
 def scan_injection_text(
     file: str, text: str, cap: int = 20,
 ) -> list[dict[str, str]]:
@@ -618,6 +630,9 @@ def get_pr_diff(repo_path: str, pr_number: int, page: int = 1, per_page: int = 3
                     "additions": f["additions"],
                     "deletions": f["deletions"],
                     "changes": f["changes"],
+                    # renames away from watched paths (e.g. AGENTS.md ->
+                    # x.md) stay detectable via the original name.
+                    "previous_filename": f.get("previous_filename"),
                 }
                 for f in files
             ],

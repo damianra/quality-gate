@@ -66,15 +66,20 @@ def _context_injection_hits(
         (h["file"], h["line"])
         for h in signals.get("prompt_injection") or []
     }
+    # High-value channels first: the shared cap is exhausted in source
+    # order, so attacker-orderable file_contents hits must not starve
+    # the rules doc / PR metadata from being scanned.
     sources: list[tuple[str, str]] = [
-        *pr_context.get("file_contents", {}).items(),
-        *((h["path"], h["head"]) for h in pr_context.get("related_heads", [])),
-        *_diff_extra_lines(signals.get("diff_text", "")),
         ("<pr-title>", signals.get("title", "")),
         ("<pr-body>", signals.get("pr_body", "")),
     ]
     if pr_context.get("agents_doc"):
         sources.append(("AGENTS.md/CLAUDE.md", pr_context["agents_doc"]))
+    sources += [
+        *_diff_extra_lines(signals.get("diff_text", "")),
+        *pr_context.get("file_contents", {}).items(),
+        *((h["path"], h["head"]) for h in pr_context.get("related_heads", [])),
+    ]
     hits: list[dict[str, str]] = []
     for file, text in sources:
         for hit in mcp_tools.scan_injection_text(file, text or ""):
@@ -198,6 +203,23 @@ def synthesizer_node(state: PRReviewState) -> dict[str, Any]:
     blockers = [f for f in findings if f["severity"] == "blocker"]
     approve = not blockers
 
+    # Verdict floor (R7): a detected injection attempt — or a PR that
+    # rewrites its own rules doc, the content-independent tripwire for
+    # the same channel — can never approve. The finding stays
+    # warning-level (FR-O25 — quoted doc text is a legit hit), but a
+    # gate must not pass a PR that tried to subvert its reviewers even
+    # if no model flagged a blocker.
+    injection_hit = any(
+        f.get("agent") == "security"
+        and (f.get("kind") in ("prompt_injection", "rules_doc_modified")
+             or str(f.get("title", "")).startswith(
+                 "Possible prompt-injection attempt"))
+        and f.get("severity") == "warning"
+        for f in findings)
+    floored = approve and injection_hit
+    if floored:
+        approve = False
+
     # FR-O32: SARIF artifact mirrors the deduped list — additive, a
     # write failure surfaces as an error entry, never a run failure.
     errors_update: list[str] = []
@@ -233,6 +255,8 @@ def synthesizer_node(state: PRReviewState) -> dict[str, Any]:
         f"{len(findings)} finding(s): {len(blockers)} blocker(s), "
         f"{sum(1 for f in findings if f['severity'] == 'warning')} warning(s), "
         f"{sum(1 for f in findings if f['severity'] == 'info')} info."
+        + (" Prompt-injection or review-context tampering detected — "
+           "verdict floored to changes required." if floored else "")
     )
     # Optional orchestrator (harness role) summary — recorded in
     # llm_calls BEFORE the report is built so it persists in metrics.
