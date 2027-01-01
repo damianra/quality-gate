@@ -274,6 +274,23 @@ _INJECTION_RES = [
 ]
 
 
+def scan_injection_text(
+    file: str, text: str, cap: int = 20,
+) -> list[dict[str, str]]:
+    """FR-O25 hits over the full text of a file/doc.
+
+    The diff scan only covers ``+`` lines; payload smuggled in unchanged
+    portions of changed files, dependents' head excerpts, the repo rules
+    doc or PR metadata reaches the reviewer prompt verbatim — callers
+    scan those sources through this helper with the same patterns.
+    """
+    return [
+        {"file": file, "line": line.strip()}
+        for line in text.splitlines()
+        if any(rx.search(line) for rx in _INJECTION_RES)
+    ][:cap]
+
+
 def _is_sensitive(path: str) -> bool:
     base = path.rsplit("/", 1)[-1]
     if any(fnmatch.fnmatch(base, pat) for pat in config.SENSITIVE_CONFIGS):

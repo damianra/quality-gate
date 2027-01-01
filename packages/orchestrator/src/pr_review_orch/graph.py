@@ -25,6 +25,39 @@ logger = logging.getLogger("pr-review-orch")
 
 SPECIALISTS = {"review": "review", "security": "security", "qa": "qa"}
 
+# Cap on context-scan hits merged into ``signals["prompt_injection"]``
+# (the diff scan itself is already capped at 20 upstream).
+_CONTEXT_INJECTION_CAP = 20
+
+
+def _context_injection_hits(
+    pr_context: dict[str, Any], signals: dict[str, Any],
+) -> list[dict[str, str]]:
+    """FR-O25 hits in prompt-bound texts the diff scan cannot see."""
+    seen = {
+        (h["file"], h["line"])
+        for h in signals.get("prompt_injection") or []
+    }
+    sources: list[tuple[str, str]] = [
+        *pr_context.get("file_contents", {}).items(),
+        *((h["path"], h["head"]) for h in pr_context.get("related_heads", [])),
+        ("<pr-title>", signals.get("title", "")),
+        ("<pr-body>", signals.get("pr_body", "")),
+    ]
+    if pr_context.get("agents_doc"):
+        sources.append(("AGENTS.md/CLAUDE.md", pr_context["agents_doc"]))
+    hits: list[dict[str, str]] = []
+    for file, text in sources:
+        for hit in mcp_tools.scan_injection_text(file, text or ""):
+            key = (hit["file"], hit["line"])
+            if key not in seen:
+                seen.add(key)
+                hits.append(hit)
+                if len(hits) >= _CONTEXT_INJECTION_CAP:
+                    return hits
+    return hits
+
+
 # --------------------------------------------------------------------------- #
 # Nodes
 # --------------------------------------------------------------------------- #
@@ -49,6 +82,16 @@ def router_node(state: PRReviewState) -> dict[str, Any]:
     pr_context = scope.build_pr_context(
         repo_path, files, signals.get("diff_text", "")
     )
+
+    # FR-O25: the diff scan only sees `+` lines — payload in unchanged
+    # portions of changed files, dependents' heads, the repo rules doc or
+    # the PR title/body reaches the prompt unscanned. Scan every text
+    # bound for the prompt and merge deduplicated hits into the signal.
+    extra_hits = _context_injection_hits(pr_context, signals)
+    if extra_hits:
+        signals["prompt_injection"] = (
+            signals.get("prompt_injection") or []
+        ) + extra_hits
 
     return {
         "pr_title": signals.get("title", ""),
