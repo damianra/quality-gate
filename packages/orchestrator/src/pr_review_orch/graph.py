@@ -30,6 +30,34 @@ SPECIALISTS = {"review": "review", "security": "security", "qa": "qa"}
 _CONTEXT_INJECTION_CAP = 20
 
 
+def _diff_extra_lines(diff_text: str):
+    """(file, line) pairs the `+`-scan never sees: removed/context lines.
+
+    ``-`` and `` `` lines reach the ``## Diff`` prompt section verbatim —
+    an injection payload on a deleted line otherwise evades FR-O25.
+    """
+    current = None
+    a_name = None
+    for raw in diff_text.splitlines():
+        if raw.startswith("--- "):
+            target = raw[4:].strip().lstrip('"')
+            a_name = target[2:] if target.startswith("a/") else None
+        elif raw.startswith("+++ "):
+            target = raw[4:].strip().lstrip('"')
+            # a pure file deletion has `+++ /dev/null` — attribute its
+            # removed lines to the a-side name instead of skipping them
+            current = (
+                target[2:] if target.startswith("b/") else a_name
+            )
+        elif raw.startswith((
+            "diff --git", "index ", "new file", "deleted file",
+            "@@", "Binary", "+",
+        )):
+            continue
+        elif raw.startswith(("-", " ")) and current:
+            yield current, raw[1:]
+
+
 def _context_injection_hits(
     pr_context: dict[str, Any], signals: dict[str, Any],
 ) -> list[dict[str, str]]:
@@ -41,6 +69,7 @@ def _context_injection_hits(
     sources: list[tuple[str, str]] = [
         *pr_context.get("file_contents", {}).items(),
         *((h["path"], h["head"]) for h in pr_context.get("related_heads", [])),
+        *_diff_extra_lines(signals.get("diff_text", "")),
         ("<pr-title>", signals.get("title", "")),
         ("<pr-body>", signals.get("pr_body", "")),
     ]
