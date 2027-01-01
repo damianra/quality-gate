@@ -1401,3 +1401,60 @@ def test_qa_commands_sandboxed_skips_missing_image_tools(
         agents.sandbox, "tool_available", lambda repo, name: False)
     monkeypatch.setattr(agents.shutil, "which", _which_only({"go"}))
     assert agents._qa_commands(tmp_path, ["main.go"]) == []
+
+
+def test_qa_commands_excludes_traversal_filenames(monkeypatch, tmp_path):
+    """R8: '..' filenames and symlinked files must not reach the
+    host-fallback validators (node --check / compile loop)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n")
+    outside = tmp_path / "outside.py"
+    outside.write_text("y = 1\n")
+    (repo / "link.py").symlink_to(outside)
+    monkeypatch.setattr(agents.sandbox, "available", lambda: False)
+    monkeypatch.setattr(
+        agents.shutil, "which", _which_only({"python3"}))
+    cmds = agents._qa_commands(
+        repo, ["app.py", "../outside.py", "link.py"])
+    argv = next(c[0] for c in cmds if c[0][1] == "-c")
+    files = argv[3:]
+    assert "app.py" in files
+    assert "../outside.py" not in files
+    assert "link.py" not in files
+
+
+def test_qa_commands_skips_deleted_files(monkeypatch, tmp_path):
+    """R8 regression: a .py file removed by the PR (listed in the diff,
+    absent on disk) must not reach the compile loop — resolve() is
+    non-strict, so the gate needs is_file()."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n")
+    monkeypatch.setattr(agents.sandbox, "available", lambda: False)
+    monkeypatch.setattr(
+        agents.shutil, "which", _which_only({"python3"}))
+    cmds = agents._qa_commands(repo, ["app.py", "deleted.py"])
+    argv = next(c[0] for c in cmds if c[0][1] == "-c")
+    assert argv[3:] == ["app.py"]
+
+
+def test_audit_command_rejects_traversal_manifest(monkeypatch, tmp_path):
+    """R8: a '..' npm manifest must not move the scanner cwd outside
+    the worktree; '..' requirements names must not reach pip-audit."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text("{}")
+    monkeypatch.setattr(agents.sandbox, "available", lambda: False)
+    monkeypatch.setattr(
+        agents.shutil, "which", _which_only({"npm", "pip-audit"}))
+    # Legit root manifest still picks npm audit at the resolved root.
+    argv, cwd = agents._audit_command(["package.json"], repo)
+    assert argv[0] == "npm" and cwd == repo.resolve()
+    # Traversal manifest: no npm cwd outside; '..' reqs filtered out.
+    out = agents._audit_command(["../x/package.json"], repo)
+    assert out is None or out[0][0] != "npm" or repo.resolve() in (
+        out[1], *out[1].parents)
+    res = agents._audit_command(
+        ["../x/requirements.txt"], repo)
+    assert res is None
