@@ -870,12 +870,16 @@ def _audit_command(
         npm_manifest = next(
             m for m in manifests
             if Path(m).name.lower() in _NPM_MANIFESTS)
-        return (["npm", "audit", "--omit=dev", "--json"],
-                repo / Path(npm_manifest).parent)
+        manifest_dir = Path(npm_manifest).parent
+        resolved_dir = _inside(repo, str(manifest_dir))
+        if resolved_dir is not None and resolved_dir.is_dir():
+            return (["npm", "audit", "--omit=dev", "--json"],
+                    resolved_dir)
     reqs = [
         m for m in manifests
         if Path(m).name.lower().startswith("requirements")
-        and m.lower().endswith(".txt")]
+        and m.lower().endswith(".txt")
+        and (p := _inside(repo, m)) is not None and p.is_file()]
     if reqs and shutil.which("pip-audit"):
         return (["pip-audit", "--format", "json",
                  *[f"-r{r}" for r in reqs]], repo)
@@ -1245,14 +1249,16 @@ def _qa_commands(repo: Path, files: list[str]) -> list[tuple[list[str], bool]]:
             if Path(f).suffix.lower() in js_exts
         ][:20]
         for f in js_files:
-            if _inside(repo, f) is not None:
+            p = _inside(repo, f)
+            if p is not None and p.is_file():
                 cmds.append((["node", "--check", f], False))
 
     # Python: stdlib compile() syntax check — writes no __pycache__
     # artifacts into the reviewed checkout (compileall/py_compile do).
     py_files = [
         f for f in files
-        if Path(f).suffix.lower() == ".py" and _inside(repo, f) is not None
+        if Path(f).suffix.lower() == ".py"
+        and (p := _inside(repo, f)) is not None and p.is_file()
     ][:20]
     python = None
     if py_files:
