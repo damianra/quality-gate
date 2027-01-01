@@ -288,6 +288,18 @@ _INJECTION_RES = [
 ]
 
 
+def first_injection_pos(line: str) -> int | None:
+    """Lowest match start over the injection patterns, or None.
+
+    Used to order a directive against another token in the same line —
+    e.g. a ``re.compile(`` suffix planted *after* a directive is a floor
+    bypass, while a real pattern definition puts the token first.
+    """
+    starts = [m.start() for rx in _INJECTION_RES
+              if (m := rx.search(line))]
+    return min(starts) if starts else None
+
+
 def scan_injection_text(
     file: str, text: str, cap: int = 20,
 ) -> list[dict[str, str]]:
@@ -618,6 +630,9 @@ def get_pr_diff(repo_path: str, pr_number: int, page: int = 1, per_page: int = 3
                     "additions": f["additions"],
                     "deletions": f["deletions"],
                     "changes": f["changes"],
+                    # renames away from watched paths (e.g. AGENTS.md ->
+                    # x.md) stay detectable via the original name.
+                    "previous_filename": f.get("previous_filename"),
                 }
                 for f in files
             ],

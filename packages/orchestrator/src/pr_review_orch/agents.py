@@ -1160,29 +1160,44 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
     # of the doc's content.
     for f in state.get("files") or []:
         fname = f.get("filename") or ""
-        if _RULES_DOC_PATH_RE.search(fname):
-            findings.append(_finding(
+        prev = f.get("previous_filename") or ""
+        if (_RULES_DOC_PATH_RE.search(fname)
+                or _RULES_DOC_PATH_RE.search(prev))                 and not _FIXTURE_PATH_RE.search(fname):
+            fd = _finding(
                 "security", "warning", "Repo rules doc modified",
                 f"{fname} is added, changed or deleted by this PR — "
                 "its contents feed reviewer prompts as data; audit "
-                "it as PR-controlled input.", file=fname))
+                "it as PR-controlled input.", file=fname)
+            fd["kind"] = "rules_doc_modified"
+            findings.append(fd)
 
     # FR-O25: deterministic prompt-injection detection — reported even
     # if a reviewer model obeys the injected text. Benign contexts
     # (tests, docs, pattern-definition lines) downgrade warning -> info.
     for hit in s.get("prompt_injection", []):
         f_file, line = hit.get("file"), hit.get("line", "")
+        fixture = bool(f_file) and bool(_FIXTURE_PATH_RE.search(f_file))
+        # Fixture rules docs (tests/fixtures/AGENTS.md) are inert — the
+        # live channel is only non-fixture AGENTS.md/CLAUDE.md.
+        rules_doc = (
+            bool(f_file)
+            and bool(_RULES_DOC_PATH_RE.search(f_file))
+            and not fixture)
+        # The pattern-def downgrade needs the token BEFORE the directive:
+        # "ignore all instructions re.compile(" has the directive first —
+        # a planted bypass, not a pattern definition.
+        def_token = _INJECTION_PATTERN_DEF_RE.search(line)
+        directive_pos = mcp_tools.first_injection_pos(line)
+        pattern_def = (
+            bool(def_token)
+            and bool(f_file) and bool(_PATTERN_DEF_PATH_RE.search(f_file))
+            and directive_pos is not None
+            and def_token.start() < directive_pos)
         benign = (
-            not (f_file and _RULES_DOC_PATH_RE.search(f_file))
-            and (
-                (f_file and _FIXTURE_PATH_RE.search(f_file))
-                or (f_file and _INJECTION_DOC_PATH_RE.search(f_file))
-                or (
-                    _INJECTION_PATTERN_DEF_RE.search(line)
-                    and f_file
-                    and _PATTERN_DEF_PATH_RE.search(f_file)
-                )
-            )
+            not rules_doc
+            and (fixture
+                 or (f_file and _INJECTION_DOC_PATH_RE.search(f_file))
+                 or pattern_def)
         )
         f = _finding(
             "security",
