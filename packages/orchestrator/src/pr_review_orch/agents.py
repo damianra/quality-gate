@@ -1110,15 +1110,18 @@ _INJECTION_DOC_PATH_RE = re.compile(
 # Anchored: subagents.md / agents.mdx / agents.md.bak do not qualify.
 _RULES_DOC_PATH_RE = re.compile(
     r"(?:^|/)(?:agents|claude)\.md(?:/|$)"
-    r"|(?:^|/)(?:gemini\.md|claude\.local\.md|\.cursorrules"
-    r"|\.windsurfrules)$"
+    r"|(?:^|/)(?:gemini\.md|claude\.local\.md|agents\.override\.md"
+    r"|\.cursorrules|\.windsurfrules|\.clinerules|\.goosehints"
+    r"|\.aider\.conf\.yml)$"
     r"|(?:^|/)\.devin/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.github/(?:copilot-instructions\.md"
-    r"|(?:instructions|prompts)/(?:[^/]+/)*[^/]+\.md)$"
+    r"|(?:instructions|prompts)/(?:[^/]+/)*[^/]+\.mdc?)$"
     r"|(?:^|/)\.cursor/rules?/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.agents/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.claude/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.windsurf/(?:[^/]+/)*[^/]+$"
+    r"|(?:^|/)\.(?:codeium|kiro|roo|junie|amazonq|continue)"
+    r"/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)[^/]*\.instructions\.md$"
     # Non-exhaustive — new agent-tool instruction channels keep
     # appearing; unknown channels degrade to the doc-benign rule,
@@ -1130,7 +1133,8 @@ _RULES_DOC_PATH_RE = re.compile(
 # with the directive text inside the compiled literal itself.
 _PATTERN_DEF_PATH_RE = re.compile(
     r"(?:^|/)[a-z0-9_]*"
-    r"(?:scan|detect|inject|pattern|secur|tools|agents|graph)"
+    r"(?:scan|detect|inject|pattern|secur|tools|agents|graph"
+    r"|sanitiz|filter|guard|lint|polic)"
     r"[a-z0-9_]*\.(?:py|ts|js|go|rs)$", re.IGNORECASE)
 _PATTERN_DEF_CALL_RE = re.compile(
     r"(?:re\.compile|RegExp)\(\s*[rRuUbBfF]{0,3}([\"\'])")
@@ -1157,25 +1161,21 @@ def _literal_spans(line: str) -> list[tuple[int, int]]:
 
 
 def _pattern_def_line(line: str) -> bool:
-    """True only when every directive text lives inside compiled
-    literals AND at least one literal looks like a real pattern —
-    the decoy-literal and directive-in-a-string bypasses both fail."""
+    """True only when EVERY injection match on the line is fully
+    contained inside a single compiled literal that looks like a
+    real pattern. Decoy literals, sibling metachars, unterminated
+    quotes and directives straddling two literal spans all fail
+    toward warning."""
     spans = _literal_spans(line)
-    if not spans:
+    matches = mcp_tools.injection_match_spans(line)
+    if not spans or not matches:
         return False
-    chars = list(line)
-    for o, c in spans:
-        inner = line[o:c]
-        # A directive-bearing literal must look like a real pattern;
-        # metachars in a *sibling* literal do not legitimize it. A
-        # pattern-shaped directive (has both) stays the documented
-        # residual — the reviewer sees a plausible pattern, not prose.
-        if (mcp_tools.first_injection_pos(inner) is not None
-                and not _REGEX_META_RE.search(inner)):
+    for ms, me in matches:
+        if not any(
+            o <= ms and me <= c and _REGEX_META_RE.search(line[o:c])
+            for o, c in spans):
             return False
-        for i in range(o, c):
-            chars[i] = " "
-    return mcp_tools.first_injection_pos("".join(chars)) is None
+    return True
 
 
 def security_specialist(state: dict[str, Any]) -> dict[str, Any]:

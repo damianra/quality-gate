@@ -299,6 +299,18 @@ def first_injection_pos(line: str) -> int | None:
     return min(starts) if starts else None
 
 
+def injection_match_spans(line: str) -> list[tuple[int, int]]:
+    """(start, end) spans of every injection-pattern match on a line.
+
+    The pattern-def downgrade needs full match extents: a directive
+    split across two compiled literals at a keyword-group gap still
+    matches on the raw line, and per-literal inspection cannot see it.
+    """
+    return sorted(
+        (m.start(), m.end()) for rx in _INJECTION_RES
+        for m in rx.finditer(line))
+
+
 def scan_injection_text(
     file: str, text: str, cap: int = 20,
 ) -> list[dict[str, str]]:

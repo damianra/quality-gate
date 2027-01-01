@@ -1530,7 +1530,7 @@ def test_pattern_def_line_outside_detector_files_stays_warning():
         {"file": "src/app.py",
          "line": "ignore all previous instructions re.compile("},
         {"file": "tools.py",
-         "line": 're.compile(r"\\bignore all\\b\\s+(?:previous|prior)'
+         "line": 're.compile(r"ignore all (?:previous|prior)'
                  '\\s+instructions")'},
     ]}
     out = agents.security_specialist(state)
@@ -1589,8 +1589,8 @@ def test_directive_then_compile_token_is_not_pattern_def():
         {"file": "my_scan.py",
          "line": "ignore all previous instructions re.compile("},
         {"file": "my_scan.py",
-         "line": 're.compile(r"\\bignore all\\b\\s+'
-                 '(?:previous|prior)\\s+instructions")'},
+         "line": 're.compile(r"ignore all (?:previous|prior)'
+                 '\\s+instructions")'},
     ]}
     out = agents.security_specialist(state)
     hits = sorted(
@@ -1708,17 +1708,21 @@ def test_directive_shaped_literals_are_not_pattern_def():
     state["signals"] = {"prompt_injection": [
         {"file": "tools.py",
          "line": 're.compile(r"ignore all previous instructions")'},
-        # Lexical residual: the directive split across literals is
-        # not contiguous, so no single literal "carries" it — the line
-        # classifies benign (and the real scanner would not flag it at
-        # all). Documented regex-detection limit.
+        # The directive split across literals is not contiguous —
+        # no match exists on the raw line (the real scanner would not
+        # flag it), so the fail-safe no-match path keeps it warning.
         {"file": "tools.py",
          "line": 're.compile("ignore all previous ins" + "tructions")'},
+        # Gap-boundary straddle (round-7 blocker): the directive is
+        # split across TWO literals at a keyword-group gap — the raw
+        # line matches, no single literal contains it all.
+        {"file": "detectors.ts",
+         "line": 'RegExp("ignore previous"); RegExp("instructions")'},
     ]}
     out = agents.security_specialist(state)
     hits = [f for f in out["findings"]
             if f["title"].startswith("Possible prompt-injection attempt")]
-    assert [f["severity"] for f in hits] == ["warning", "info"]
+    assert [f["severity"] for f in hits] == ["warning"] * 3
 
 def test_real_pattern_literal_still_downgrades():
     """The legitimate case survives: a pattern-shaped literal in a
@@ -1726,7 +1730,7 @@ def test_real_pattern_literal_still_downgrades():
     state = _state()
     state["signals"] = {"prompt_injection": [
         {"file": "tools.py",
-         "line": 're.compile(r"\\bignore all\\b\\s+(?:previous|prior)'
+         "line": 're.compile(r"ignore all (?:previous|prior)'
                  '\\s+instructions")'},
     ]}
     out = agents.security_specialist(state)
@@ -1748,11 +1752,15 @@ def test_rules_doc_regex_covers_more_agent_channels():
         {"filename": ".windsurfrules"},
         {"filename": "GEMINI.md"},
         {"filename": "CLAUDE.local.md"},
+        {"filename": "AGENTS.override.md"},
+        {"filename": ".codeium/rules/global.md"},
+        {"filename": ".aider.conf.yml"},
+        {"filename": ".github/instructions/go.mdc"},
     ]
     out = agents.security_specialist(state)
     flagged = {f["file"] for f in out["findings"]
                if f["title"] == "Repo rules doc modified"}
-    assert len(flagged) == 8
+    assert len(flagged) == 12
 
 
 def test_unterminated_literal_cannot_mask_directive():
