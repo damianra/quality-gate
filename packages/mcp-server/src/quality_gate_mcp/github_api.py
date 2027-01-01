@@ -6,12 +6,31 @@ and is never logged or embedded in URLs.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
 import httpx
 
 from . import config
+
+# ``slug``/``sha`` arrive from webhook payloads; httpx normalizes ``..``
+# in request paths, so every value interpolated into a /repos/… path is
+# shape-checked before the URL is built (R1 — allowlist bypass).
+_REPO_SLUG_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+_HEAD_SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
+
+
+def _repo_path(slug: str, suffix: str = "") -> str:
+    if not _REPO_SLUG_RE.fullmatch(slug):
+        raise ValueError(f"invalid repo slug: {slug!r}")
+    return f"/repos/{slug}{suffix}"
+
+
+def _check_head_sha(sha: str) -> str:
+    if not _HEAD_SHA_RE.fullmatch(sha):
+        raise ValueError(f"invalid head sha: {sha!r}")
+    return sha
 
 #: Statuses worth a retry (rate limit, gateway/server faults).
 _RETRYABLE_STATUSES = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
@@ -91,16 +110,16 @@ class GitHubClient:
     # -- pull requests ------------------------------------------------------- #
 
     def list_pulls(self, slug: str, state: str = "open") -> list[dict[str, Any]]:
-        return self._get_all_pages(f"/repos/{slug}/pulls", {"state": state})
+        return self._get_all_pages(_repo_path(slug, "/pulls"), {"state": state})
 
     def get_pr(self, slug: str, pr_number: int) -> dict[str, Any]:
-        return self._get(f"/repos/{slug}/pulls/{pr_number}")
+        return self._get(_repo_path(slug, f"/pulls/{pr_number}"))
 
     def list_pr_files(
         self, slug: str, pr_number: int, page: int = 1, per_page: int = 30
     ) -> list[dict[str, Any]]:
         return self._get(
-            f"/repos/{slug}/pulls/{pr_number}/files",
+            _repo_path(slug, f"/pulls/{pr_number}/files"),
             params={"page": page, "per_page": per_page},
         )
 
@@ -108,7 +127,7 @@ class GitHubClient:
         """Fetch the full unified diff of a PR (may be large — use sparingly)."""
         r = self._send(
             "GET",
-            f"/repos/{slug}/pulls/{pr_number}",
+            _repo_path(slug, f"/pulls/{pr_number}"),
             headers={"Accept": "application/vnd.github.v3.diff"},
         )
         r.raise_for_status()
@@ -119,14 +138,14 @@ class GitHubClient:
     ) -> dict[str, Any]:
         r = self._send(
             "POST",
-            f"/repos/{slug}/pulls",
+            _repo_path(slug, "/pulls"),
             json={"title": title, "head": head, "base": base, "body": body},
         )
         if r.status_code == 422:
             # A PR already exists for this head — return it instead of failing.
             owner = slug.split("/", 1)[0]
             existing = self._get(
-                f"/repos/{slug}/pulls",
+                _repo_path(slug, "/pulls"),
                 params={"head": f"{owner}:{head}", "state": "open"},
             )
             if existing:
@@ -149,19 +168,19 @@ class GitHubClient:
         }
         if target_url:
             body["target_url"] = target_url
-        r = self._send("POST", f"/repos/{slug}/statuses/{sha}", json=body)
+        r = self._send("POST", _repo_path(slug, f"/statuses/{_check_head_sha(sha)}"), json=body)
         r.raise_for_status()
         return r.json()
 
     # -- comments ------------------------------------------------------------ #
 
     def list_issue_comments(self, slug: str, issue_number: int) -> list[dict[str, Any]]:
-        return self._get_all_pages(f"/repos/{slug}/issues/{issue_number}/comments")
+        return self._get_all_pages(_repo_path(slug, f"/issues/{issue_number}/comments"))
 
     def create_issue_comment(self, slug: str, issue_number: int, body: str) -> dict[str, Any]:
         r = self._send(
             "POST",
-            f"/repos/{slug}/issues/{issue_number}/comments", json={"body": body}
+            _repo_path(slug, f"/issues/{issue_number}/comments"), json={"body": body}
         )
         r.raise_for_status()
         return r.json()
@@ -169,7 +188,7 @@ class GitHubClient:
     def update_issue_comment(self, slug: str, comment_id: int, body: str) -> dict[str, Any]:
         r = self._send(
             "PATCH",
-            f"/repos/{slug}/issues/comments/{comment_id}", json={"body": body}
+            _repo_path(slug, f"/issues/comments/{comment_id}"), json={"body": body}
         )
         r.raise_for_status()
         return r.json()
@@ -193,7 +212,7 @@ class GitHubClient:
             payload["commit_id"] = commit_id
         r = self._send(
             "POST",
-            f"/repos/{slug}/pulls/{pr_number}/reviews",
+            _repo_path(slug, f"/pulls/{pr_number}/reviews"),
             json=payload,
         )
         r.raise_for_status()

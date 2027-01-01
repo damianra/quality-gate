@@ -95,3 +95,20 @@ def test_exhausted_retries_raise_last_status() -> None:
         gh.get_pr("a/b", 1)
     assert ei.value.response.status_code == 502
     assert calls["n"] == config.RETRY_ATTEMPTS
+
+
+def test_repo_path_segments_are_shape_checked() -> None:
+    """R1: slug/sha from webhook payloads must not escape /repos/{slug}/…
+    — httpx normalizes ``..`` so the check happens before the URL is
+    built, raising ValueError instead of sending the request."""
+    gh = _client(lambda r: httpx.Response(200, json={}))
+    with pytest.raises(ValueError):
+        gh.create_commit_status("acme/../evil/repo", "a" * 40, "success")
+    with pytest.raises(ValueError):
+        gh.create_commit_status("acme/repo", "../short", "success")
+    with pytest.raises(ValueError):
+        gh.get_pr("acme//x", 1)
+    with pytest.raises(ValueError):
+        gh.create_issue_comment("acme/a b", 1, "body")
+    # valid shapes reach the transport
+    gh.create_commit_status("acme/widgets", "a" * 40, "success")

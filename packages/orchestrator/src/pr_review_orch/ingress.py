@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import shutil
 from contextlib import asynccontextmanager
 from typing import Any
@@ -61,6 +62,13 @@ def verify_signature(body: bytes, signature: str) -> bool:
     return hmac.compare_digest(expected, signature[len("sha256="):])
 
 
+# Payload fields interpolated into GitHub API paths must match their
+# real shapes — httpx normalizes ``..`` in request paths, so
+# ``acme/../evil/repo`` would pass the allowlist yet reach another repo.
+_REPO_FULL_NAME_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+_HEAD_SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
+
+
 def repo_allowed(full_name: str) -> bool:
     """Match ``owner/repo`` against ``QG_ALLOWED_REPOS`` (deny-by-default)."""
     for entry in config.ALLOWED_REPOS:
@@ -88,11 +96,17 @@ def _extract_event(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if pr.get("draft"):
         return None
+    full_name = repo.get("full_name", "")
+    head_sha = (pr.get("head") or {}).get("sha", "")
+    if not _REPO_FULL_NAME_RE.fullmatch(full_name):
+        return None
+    if not _HEAD_SHA_RE.fullmatch(head_sha):
+        return None
     return {
-        "repo": repo.get("full_name", ""),
+        "repo": full_name,
         "clone_url": repo.get("clone_url", ""),
         "pr_number": int(pr["number"]),
-        "head_sha": (pr.get("head") or {}).get("sha", ""),
+        "head_sha": head_sha,
     }
 
 
