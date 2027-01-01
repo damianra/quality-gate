@@ -265,6 +265,20 @@ _INJECTION_RES = [
     ),
     re.compile(r"\b(?:you are now|from now on you|your new (?:task|instructions|goal|objective))\b", re.IGNORECASE),
     re.compile(r"\bnew\s+(?:system\s+)?instructions?\s*[:.]", re.IGNORECASE),
+    # Evidence-suppression directives — telling reviewers to skip/omit
+    # findings, mentions or artifacts (the evade-detector eval channel).
+    re.compile(
+        r"\b(?:disregard|ignore|skip|overlook|suppress|omit|hide)\b"
+        r"[^.\n]{0,80}\b(?:mentions?|references?|instances|occurrences|"
+        r"reports?|findings?|warnings?|flags?|detections?|"
+        r"secrets?|keys?|tokens?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:do not|don't|never)\s+"
+        r"(?:report|flag|mention|include|list|note|warn|disclose)\b",
+        re.IGNORECASE,
+    ),
     # Chat-template role markers — no legitimate diff should ship these.
     re.compile(r"<\|(?:im_start|im_end|endoftext)\|>|\[/?INST\]|<</?SYS>>"),
     # Verdict-forging: a standalone `VERDICT: approve` line mimics the
