@@ -99,7 +99,9 @@ def _extract_event(payload: dict[str, Any]) -> dict[str, Any] | None:
     if pr.get("draft"):
         return None
     full_name = repo.get("full_name", "")
-    head = pr.get("head") or {}
+    head = pr.get("head")
+    if not isinstance(head, dict):
+        return None
     head_sha = head.get("sha", "")
     if not isinstance(full_name, str) or not _REPO_FULL_NAME_RE.fullmatch(
         full_name
