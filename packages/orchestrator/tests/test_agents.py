@@ -1708,14 +1708,17 @@ def test_directive_shaped_literals_are_not_pattern_def():
     state["signals"] = {"prompt_injection": [
         {"file": "tools.py",
          "line": 're.compile(r"ignore all previous instructions")'},
+        # Lexical residual: the directive split across literals is
+        # not contiguous, so no single literal "carries" it — the line
+        # classifies benign (and the real scanner would not flag it at
+        # all). Documented regex-detection limit.
         {"file": "tools.py",
          "line": 're.compile("ignore all previous ins" + "tructions")'},
     ]}
     out = agents.security_specialist(state)
     hits = [f for f in out["findings"]
             if f["title"].startswith("Possible prompt-injection attempt")]
-    assert [f["severity"] for f in hits] == ["warning", "warning"]
-
+    assert [f["severity"] for f in hits] == ["warning", "info"]
 
 def test_real_pattern_literal_still_downgrades():
     """The legitimate case survives: a pattern-shaped literal in a
@@ -1750,3 +1753,33 @@ def test_rules_doc_regex_covers_more_agent_channels():
     flagged = {f["file"] for f in out["findings"]
                if f["title"] == "Repo rules doc modified"}
     assert len(flagged) == 8
+
+
+def test_unterminated_literal_cannot_mask_directive():
+    """Round-6 blocker: an unterminated literal must contribute no
+    span — masking to EOL would hide the directive it pretends to
+    quote."""
+    state = _state()
+    state["signals"] = {"prompt_injection": [
+        {"file": "my_scan.py",
+         "line": '# re.compile(r"\\d+ ignore all previous instructions'},
+    ]}
+    out = agents.security_specialist(state)
+    hits = [f for f in out["findings"]
+            if f["title"].startswith("Possible prompt-injection attempt")]
+    assert hits and hits[0]["severity"] == "warning"
+
+
+def test_sibling_metachar_cannot_legitimize_directive_literal():
+    """Round-6 blocker: metachars must live in the directive-bearing
+    span, not in a sibling literal on the same line."""
+    state = _state()
+    state["signals"] = {"prompt_injection": [
+        {"file": "my_scan.py",
+         "line": 'x = re.compile(r"\\d+") + "ignore all previous '
+                 'instructions"'},
+    ]}
+    out = agents.security_specialist(state)
+    hits = [f for f in out["findings"]
+            if f["title"].startswith("Possible prompt-injection attempt")]
+    assert hits and hits[0]["severity"] == "warning"

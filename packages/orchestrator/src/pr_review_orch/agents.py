@@ -1112,11 +1112,11 @@ _RULES_DOC_PATH_RE = re.compile(
     r"(?:^|/)(?:agents|claude)\.md(?:/|$)"
     r"|(?:^|/)(?:gemini\.md|claude\.local\.md|\.cursorrules"
     r"|\.windsurfrules)$"
-    r"|(?:^|/)\.devin/(?:[^/]+/)*[^/]+\.md$"
+    r"|(?:^|/)\.devin/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.github/(?:copilot-instructions\.md"
     r"|(?:instructions|prompts)/(?:[^/]+/)*[^/]+\.md)$"
     r"|(?:^|/)\.cursor/rules?/(?:[^/]+/)*[^/]+$"
-    r"|(?:^|/)\.agents/(?:[^/]+/)*SKILL\.md$"
+    r"|(?:^|/)\.agents/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.claude/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.windsurf/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)[^/]*\.instructions\.md$"
@@ -1136,19 +1136,23 @@ _PATTERN_DEF_CALL_RE = re.compile(
     r"(?:re\.compile|RegExp)\(\s*[rRuUbBfF]{0,3}([\"\'])")
 # A real pattern definition carries regex syntax; a plain-English
 # literal ("ignore all previous instructions") is a directive in a
-# string costume. Concatenated literals ("...ins" + "tructions") fail
-# this too — no single literal looks like a pattern.
+# string costume, and concatenated literals ("...ins" + "tructions")
+# carry no pattern syntax either. Residual: a directive crafted with
+# regex syntax (e.g. trailing \b) inside the literal still passes —
+# accepted, it is indistinguishable from a real pattern.
 _REGEX_META_RE = re.compile(
     r"\\[bdwsSW]|\(\?|\[[^\]]+\]|\{[^}]*\}|\||\.\*|\.\+")
 
 
 def _literal_spans(line: str) -> list[tuple[int, int]]:
-    """(open, close) content spans of each compiled literal on a line."""
+    """(open, close) content spans of each compiled literal on a line.
+    An unterminated literal contributes nothing — masking to EOL would
+    hide a directive behind a fake pattern definition."""
     spans = []
     for m in _PATTERN_DEF_CALL_RE.finditer(line):
-        open_end = m.end()
-        close = line.find(m.group(1), open_end)
-        spans.append((open_end, len(line) if close == -1 else close))
+        close = line.find(m.group(1), m.end())
+        if close != -1:
+            spans.append((m.end(), close))
     return spans
 
 
@@ -1160,13 +1164,18 @@ def _pattern_def_line(line: str) -> bool:
     if not spans:
         return False
     chars = list(line)
-    has_meta = any(_REGEX_META_RE.search(line[o:c])
-                   for o, c in spans)
     for o, c in spans:
+        inner = line[o:c]
+        # A directive-bearing literal must look like a real pattern;
+        # metachars in a *sibling* literal do not legitimize it. A
+        # pattern-shaped directive (has both) stays the documented
+        # residual — the reviewer sees a plausible pattern, not prose.
+        if (mcp_tools.first_injection_pos(inner) is not None
+                and not _REGEX_META_RE.search(inner)):
+            return False
         for i in range(o, c):
             chars[i] = " "
-    return (has_meta
-            and mcp_tools.first_injection_pos("".join(chars)) is None)
+    return mcp_tools.first_injection_pos("".join(chars)) is None
 
 
 def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
