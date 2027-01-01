@@ -204,8 +204,9 @@ def synthesizer_node(state: PRReviewState) -> dict[str, Any]:
     # to subvert its reviewers even if no model flagged a blocker.
     injection_hit = any(
         f.get("agent") == "security"
-        and str(f.get("title", "")).startswith(
-            "Possible prompt-injection attempt")
+        and (f.get("kind") == "prompt_injection"
+             or str(f.get("title", "")).startswith(
+                 "Possible prompt-injection attempt"))
         and f.get("severity") == "warning"
         for f in findings)
     floored = approve and injection_hit

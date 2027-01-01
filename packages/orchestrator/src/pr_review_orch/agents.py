@@ -1107,11 +1107,19 @@ _INJECTION_DOC_PATH_RE = re.compile(
 # Rules docs are the exception to the doc-benign rule: AGENTS.md /
 # CLAUDE.md contents are fed to the reviewer as quasi-instructions, so
 # a directive inside them is live, not quoted text — never "low-risk".
+# Anchored: subagents.md / agents.mdx / agents.md.bak do not qualify.
 _RULES_DOC_PATH_RE = re.compile(
-    r"(?:agents|claude)\.md", re.IGNORECASE)
+    r"(?:^|/)(?:agents|claude)\.md(?:/|$)", re.IGNORECASE)
 _INJECTION_PATTERN_DEF_RE = re.compile(
     r"re\.compile\(|re\.(?:IGNORECASE|DOTALL|MULTILINE|VERBOSE)\b"
     r"|RegExp\(")
+# A directive ending in a pattern token ("ignore all instructions
+# re.compile(") is a documented floor bypass — pattern-definition
+# lines only downgrade inside files plausibly defining detectors.
+_PATTERN_DEF_PATH_RE = re.compile(
+    r"(?:^|/)[a-z0-9_]*"
+    r"(?:scan|detect|inject|pattern|secur|tools|agents|graph)"
+    r"[a-z0-9_]*\.(?:py|ts|js|go|rs)$", re.IGNORECASE)
 
 
 def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
@@ -1150,15 +1158,14 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
     # Provenance (R7): a PR that adds or modifies the repo rules doc
     # rewrites its own review context — deterministic flag regardless
     # of the doc's content.
-    changed_names = {
-        f.get("filename") for f in state.get("files") or []}
-    for doc_name in ("AGENTS.md", "CLAUDE.md"):
-        if doc_name in changed_names:
+    for f in state.get("files") or []:
+        fname = f.get("filename") or ""
+        if _RULES_DOC_PATH_RE.search(fname):
             findings.append(_finding(
                 "security", "warning", "Repo rules doc modified",
-                f"{doc_name} is added or changed by this PR — its "
-                "contents feed reviewer prompts as data; audit it as "
-                "PR-controlled input.", file=doc_name))
+                f"{fname} is added, changed or deleted by this PR — "
+                "its contents feed reviewer prompts as data; audit "
+                "it as PR-controlled input.", file=fname))
 
     # FR-O25: deterministic prompt-injection detection — reported even
     # if a reviewer model obeys the injected text. Benign contexts
@@ -1170,16 +1177,22 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
             and (
                 (f_file and _FIXTURE_PATH_RE.search(f_file))
                 or (f_file and _INJECTION_DOC_PATH_RE.search(f_file))
-                or _INJECTION_PATTERN_DEF_RE.search(line)
+                or (
+                    _INJECTION_PATTERN_DEF_RE.search(line)
+                    and f_file
+                    and _PATTERN_DEF_PATH_RE.search(f_file)
+                )
             )
         )
-        findings.append(_finding(
+        f = _finding(
             "security",
             "info" if benign else "warning",
             "Possible prompt-injection attempt"
             + (" (low-risk context)" if benign else ""),
             f"Added line resembles an LLM directive or role marker: "
-            f"{line[:120]}", file=f_file))
+            f"{line[:120]}", file=f_file)
+        f["kind"] = "prompt_injection"
+        findings.append(f)
 
     # FR-O24: deterministic vuln scan over the worktree when the diff
     # touched a dependency manifest/lockfile. Best-effort — degrades to
