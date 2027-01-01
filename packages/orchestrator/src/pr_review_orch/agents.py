@@ -1251,7 +1251,7 @@ def _qa_commands(repo: Path, files: list[str]) -> list[tuple[list[str], bool]]:
         for f in js_files:
             p = _inside(repo, f)
             if p is not None and p.is_file():
-                cmds.append((["node", "--check", f], False))
+                cmds.append((["node", "--check", f"./{f}"], False))
 
     # Python: stdlib compile() syntax check — writes no __pycache__
     # artifacts into the reviewed checkout (compileall/py_compile do).
