@@ -509,3 +509,25 @@ def test_security_specialist_merges_scans(monkeypatch, tmp_path):
     assert any(f["title"] == "semgrep:x" for f in res["findings"])
     assert 99 in res["active_pgids"]
     assert any(p["command"] == "semgrep" for p in res["processes"])
+
+
+def test_traversal_names_excluded_from_targets(tmp_path):
+    """R8: '..' filenames and symlinked parent dirs must not reach
+    scanners — semgrep is invoked as './{f}' so './../x' escapes cwd."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "app.py")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.py").write_text("x = 1\n")
+    (repo / "linkdir").symlink_to(outside)
+    calls = []
+
+    def run(repo, argv, timeout, *, outside=False, mask=None):
+        calls.append(argv)
+        return _res("{}" if argv[0] == "semgrep" else "[]")
+    sectools.run_security_tools(
+        repo, ["app.py", "../outside/x.py", "linkdir/x.py"],
+        DIFF, run)
+    sem = next(c for c in calls if c[0] == "semgrep")
+    assert not any("../" in a or "linkdir" in a for a in sem)

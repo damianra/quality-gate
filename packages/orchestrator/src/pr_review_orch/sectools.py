@@ -30,7 +30,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
-from . import config, sandbox
+from . import config, sandbox, scope
 
 #: The FR-O28 runner injected by ``agents.security_specialist`` —
 #: ``(repo, argv, timeout, *, outside=False) -> spawn result dict``.
@@ -640,12 +640,13 @@ def run_security_tools(repo: Path, files: list[str], diff_text: str,
             f"{', '.join(sorted(unknown))} not in "
             f"{', '.join(sorted(_KNOWN_TOOLS))}."))
     enabled = config.SEC_TOOLS & _KNOWN_TOOLS
-    # Only real files at the PR head are scannable — symlinks are
-    # excluded (is_file() follows them; a link could point outside
-    # the worktree).
+    # Only real files at the PR head are scannable — resolve-and-anchor
+    # excludes leaf symlinks, symlinked parent dirs and ``..`` filenames
+    # (all could point outside the worktree).
+    root = repo.resolve()
     changed = {f for f in files
-               if f and (repo / f).is_file()
-               and not (repo / f).is_symlink()}
+               if f and (p := scope.inside_repo(root, repo / f)) is not None
+               and p.is_file()}
     if not enabled or not changed:
         return out
 

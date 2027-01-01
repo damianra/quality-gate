@@ -22,7 +22,7 @@ from typing import Any
 
 from quality_gate_mcp import tools as mcp_tools
 
-from . import config, functional, llm, sandbox, sectools
+from . import config, functional, llm, sandbox, scope, sectools
 from .prompts import QA_PROMPT, REVIEW_PROMPT, SECURITY_PROMPT
 
 logger = logging.getLogger("pr-review-orch")
@@ -1194,6 +1194,13 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 
 
+def _inside(repo: Path, rel: str) -> Path | None:
+    """Shorthand for ``scope.inside_repo`` on ``repo / rel`` — gates
+    PR-controlled filenames (``..``/symlinks) before they reach
+    host-fallback validators or scanners."""
+    return scope.inside_repo(repo.resolve(), repo / rel)
+
+
 def _qa_commands(repo: Path, files: list[str]) -> list[tuple[list[str], bool]]:
     """Pick the cheapest available validation commands per ecosystem.
 
@@ -1238,14 +1245,14 @@ def _qa_commands(repo: Path, files: list[str]) -> list[tuple[list[str], bool]]:
             if Path(f).suffix.lower() in js_exts
         ][:20]
         for f in js_files:
-            if (repo / f).exists():
+            if _inside(repo, f) is not None:
                 cmds.append((["node", "--check", f], False))
 
     # Python: stdlib compile() syntax check — writes no __pycache__
     # artifacts into the reviewed checkout (compileall/py_compile do).
     py_files = [
         f for f in files
-        if Path(f).suffix.lower() == ".py" and (repo / f).exists()
+        if Path(f).suffix.lower() == ".py" and _inside(repo, f) is not None
     ][:20]
     python = None
     if py_files:

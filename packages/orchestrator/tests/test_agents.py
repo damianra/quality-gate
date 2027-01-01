@@ -1401,3 +1401,24 @@ def test_qa_commands_sandboxed_skips_missing_image_tools(
         agents.sandbox, "tool_available", lambda repo, name: False)
     monkeypatch.setattr(agents.shutil, "which", _which_only({"go"}))
     assert agents._qa_commands(tmp_path, ["main.go"]) == []
+
+
+def test_qa_commands_excludes_traversal_filenames(monkeypatch, tmp_path):
+    """R8: '..' filenames and symlinked files must not reach the
+    host-fallback validators (node --check / compile loop)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n")
+    outside = tmp_path / "outside.py"
+    outside.write_text("y = 1\n")
+    (repo / "link.py").symlink_to(outside)
+    monkeypatch.setattr(agents.sandbox, "available", lambda: False)
+    monkeypatch.setattr(
+        agents.shutil, "which", _which_only({"python3"}))
+    cmds = agents._qa_commands(
+        repo, ["app.py", "../outside.py", "link.py"])
+    argv = next(c[0] for c in cmds if c[0][1] == "-c")
+    files = argv[3:]
+    assert "app.py" in files
+    assert "../outside.py" not in files
+    assert "link.py" not in files
