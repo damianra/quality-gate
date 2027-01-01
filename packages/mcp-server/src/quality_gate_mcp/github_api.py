@@ -46,13 +46,15 @@ class GitHubClient:
 
     def __init__(self, token: str | None = None, base_url: str | None = None) -> None:
         token = token if token is not None else config.github_token()
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         self._client = httpx.Client(
             base_url=(base_url or config.GITHUB_API_URL).rstrip("/"),
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
+            headers=headers,
             timeout=config.HTTP_TIMEOUT,
         )
 

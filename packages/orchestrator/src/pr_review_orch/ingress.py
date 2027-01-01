@@ -125,10 +125,14 @@ def _extract_event(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if not isinstance(head_sha, str) or not _HEAD_SHA_RE.fullmatch(head_sha):
         return None
+    try:
+        pr_number = int(pr["number"])
+    except (TypeError, ValueError, OverflowError):
+        return None  # malformed number -> drop, not a 500 retry loop
     return {
         "repo": full_name,
         "clone_url": _clone_url_for(full_name),
-        "pr_number": int(pr["number"]),
+        "pr_number": pr_number,
         "head_sha": head_sha,
     }
 
