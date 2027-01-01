@@ -108,6 +108,9 @@ def test_repo_path_segments_are_shape_checked() -> None:
         gh.create_commit_status("acme/repo", "../short", "success")
     with pytest.raises(ValueError):
         gh.get_pr("acme//x", 1)
+    for bad in ("a/..", "../x", "a/.", "./x"):
+        with pytest.raises(ValueError):
+            gh.get_pr(bad, 1)
     with pytest.raises(ValueError):
         gh.create_issue_comment("acme/a b", 1, "body")
     # valid shapes reach the transport

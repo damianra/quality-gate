@@ -17,18 +17,20 @@ from . import config
 # ``slug``/``sha`` arrive from webhook payloads; httpx normalizes ``..``
 # in request paths, so every value interpolated into a /repos/… path is
 # shape-checked before the URL is built (R1 — allowlist bypass).
-_REPO_SLUG_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+_REPO_SLUG_RE = re.compile(
+    r"(?!\.+/)[A-Za-z0-9_.-]+/(?!\.+\Z)[A-Za-z0-9_.-]+\Z"
+)
 _HEAD_SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 
 
 def _repo_path(slug: str, suffix: str = "") -> str:
-    if not _REPO_SLUG_RE.fullmatch(slug):
+    if not isinstance(slug, str) or not _REPO_SLUG_RE.fullmatch(slug):
         raise ValueError(f"invalid repo slug: {slug!r}")
     return f"/repos/{slug}{suffix}"
 
 
 def _check_head_sha(sha: str) -> str:
-    if not _HEAD_SHA_RE.fullmatch(sha):
+    if not isinstance(sha, str) or not _HEAD_SHA_RE.fullmatch(sha):
         raise ValueError(f"invalid head sha: {sha!r}")
     return sha
 

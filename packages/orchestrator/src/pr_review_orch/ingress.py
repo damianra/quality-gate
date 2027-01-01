@@ -65,7 +65,9 @@ def verify_signature(body: bytes, signature: str) -> bool:
 # Payload fields interpolated into GitHub API paths must match their
 # real shapes — httpx normalizes ``..`` in request paths, so
 # ``acme/../evil/repo`` would pass the allowlist yet reach another repo.
-_REPO_FULL_NAME_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+_REPO_FULL_NAME_RE = re.compile(
+    r"(?!\.+/)[A-Za-z0-9_.-]+/(?!\.+\Z)[A-Za-z0-9_.-]+\Z"
+)
 _HEAD_SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 
 
@@ -97,10 +99,13 @@ def _extract_event(payload: dict[str, Any]) -> dict[str, Any] | None:
     if pr.get("draft"):
         return None
     full_name = repo.get("full_name", "")
-    head_sha = (pr.get("head") or {}).get("sha", "")
-    if not _REPO_FULL_NAME_RE.fullmatch(full_name):
+    head = pr.get("head") or {}
+    head_sha = head.get("sha", "")
+    if not isinstance(full_name, str) or not _REPO_FULL_NAME_RE.fullmatch(
+        full_name
+    ):
         return None
-    if not _HEAD_SHA_RE.fullmatch(head_sha):
+    if not isinstance(head_sha, str) or not _HEAD_SHA_RE.fullmatch(head_sha):
         return None
     return {
         "repo": full_name,
