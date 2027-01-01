@@ -550,7 +550,7 @@ def test_clone_url_for_derivation(monkeypatch) -> None:
 def test_extract_event_non_numeric_pr_number_drops() -> None:
     """R5: a non-numeric PR number must drop the event, not raise -> 500
     (GitHub would retry the delivery forever)."""
-    for bad in ("abc", "7x", {"n": 7}, [7], 7.5):
+    for bad in ("abc", "7x", {"n": 7}, [7], 7.5, float("inf")):
         payload = _payload()
         payload["pull_request"]["number"] = bad
         event = ingress._extract_event(payload)

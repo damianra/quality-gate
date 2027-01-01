@@ -127,7 +127,7 @@ def _extract_event(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None
     try:
         pr_number = int(pr["number"])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None  # malformed number -> drop, not a 500 retry loop
     return {
         "repo": full_name,
