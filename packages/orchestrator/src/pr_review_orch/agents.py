@@ -1110,14 +1110,20 @@ _INJECTION_DOC_PATH_RE = re.compile(
 # Anchored: subagents.md / agents.mdx / agents.md.bak do not qualify.
 _RULES_DOC_PATH_RE = re.compile(
     r"(?:^|/)(?:agents|claude)\.md(?:/|$)"
-    r"|(?:^|/)\.devin/workflows?/(?:[^/]+/)*[^/]+\.md$"
+    r"|(?:^|/)(?:gemini\.md|claude\.local\.md|\.cursorrules"
+    r"|\.windsurfrules)$"
+    r"|(?:^|/)\.devin/(?:[^/]+/)*[^/]+\.md$"
     r"|(?:^|/)\.github/(?:copilot-instructions\.md"
     r"|(?:instructions|prompts)/(?:[^/]+/)*[^/]+\.md)$"
     r"|(?:^|/)\.cursor/rules?/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.agents/(?:[^/]+/)*SKILL\.md$"
-    r"|(?:^|/)\.claude/(?:settings|commands)/(?:[^/]+/)*[^/]+$"
+    r"|(?:^|/)\.claude/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.windsurf/(?:[^/]+/)*[^/]+$"
-    r"|(?:^|/)[^/]*\.instructions\.md$", re.IGNORECASE)
+    r"|(?:^|/)[^/]*\.instructions\.md$"
+    # Non-exhaustive — new agent-tool instruction channels keep
+    # appearing; unknown channels degrade to the doc-benign rule,
+    # which is the accepted residual for this tripwire.
+    , re.IGNORECASE)
 # A directive carrying a pattern token ("ignore all instructions
 # re.compile(") is a documented floor bypass — pattern-definition
 # lines only downgrade inside files plausibly defining detectors AND
@@ -1128,22 +1134,39 @@ _PATTERN_DEF_PATH_RE = re.compile(
     r"[a-z0-9_]*\.(?:py|ts|js|go|rs)$", re.IGNORECASE)
 _PATTERN_DEF_CALL_RE = re.compile(
     r"(?:re\.compile|RegExp)\(\s*[rRuUbBfF]{0,3}([\"\'])")
+# A real pattern definition carries regex syntax; a plain-English
+# literal ("ignore all previous instructions") is a directive in a
+# string costume. Concatenated literals ("...ins" + "tructions") fail
+# this too — no single literal looks like a pattern.
+_REGEX_META_RE = re.compile(
+    r"\\[bdwsSW]|\(\?|\[[^\]]+\]|\{[^}]*\}|\||\.\*|\.\+")
 
 
-def _outside_literal_has_directive(line: str) -> bool:
-    """Mask every compiled-literal span, then re-scan — True when a
-    directive survives outside the quotes. Kills the decoy-literal
-    bypass: a genuine ``re.compile(r"ignore all...")`` next to a
-    payloaded trailing comment no longer downgrades."""
-    chars = list(line)
+def _literal_spans(line: str) -> list[tuple[int, int]]:
+    """(open, close) content spans of each compiled literal on a line."""
+    spans = []
     for m in _PATTERN_DEF_CALL_RE.finditer(line):
         open_end = m.end()
         close = line.find(m.group(1), open_end)
-        if close == -1:
-            close = len(line)
-        for i in range(open_end, close):
+        spans.append((open_end, len(line) if close == -1 else close))
+    return spans
+
+
+def _pattern_def_line(line: str) -> bool:
+    """True only when every directive text lives inside compiled
+    literals AND at least one literal looks like a real pattern —
+    the decoy-literal and directive-in-a-string bypasses both fail."""
+    spans = _literal_spans(line)
+    if not spans:
+        return False
+    chars = list(line)
+    has_meta = any(_REGEX_META_RE.search(line[o:c])
+                   for o, c in spans)
+    for o, c in spans:
+        for i in range(o, c):
             chars[i] = " "
-    return mcp_tools.first_injection_pos("".join(chars)) is not None
+    return (has_meta
+            and mcp_tools.first_injection_pos("".join(chars)) is None)
 
 
 def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
@@ -1211,12 +1234,14 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
             bool(f_file)
             and bool(_RULES_DOC_PATH_RE.search(f_file))
             and not fixture)
-        # The pattern-def downgrade only applies when no directive
-        # survives outside compiled string literals — masking is
-        # ordering-proof against both plant directions.
+        # The pattern-def downgrade only applies to a real-looking
+        # pattern definition (regex metachars in the literal) with no
+        # directive surviving outside compiled string literals.
+        # Deliberately noisy for multi-line defs — a line that carries
+        # a directive with no call token stays warning; fail-safe.
         pattern_def = (
             bool(f_file) and bool(_PATTERN_DEF_PATH_RE.search(f_file))
-            and not _outside_literal_has_directive(line))
+            and _pattern_def_line(line))
         benign = (
             not rules_doc
             and (fixture

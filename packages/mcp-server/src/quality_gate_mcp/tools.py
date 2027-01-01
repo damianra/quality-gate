@@ -291,9 +291,8 @@ _INJECTION_RES = [
 def first_injection_pos(line: str) -> int | None:
     """Lowest match start over the injection patterns, or None.
 
-    Used to order a directive against another token in the same line —
-    e.g. a ``re.compile(`` suffix planted *after* a directive is a floor
-    bypass, while a real pattern definition puts the token first.
+    Used to re-scan a line after masking compiled-literal spans, so a
+    decoy literal cannot hide a second directive on the same line.
     """
     starts = [m.start() for rx in _INJECTION_RES
               if (m := rx.search(line))]

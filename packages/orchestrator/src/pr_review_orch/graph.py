@@ -66,15 +66,20 @@ def _context_injection_hits(
         (h["file"], h["line"])
         for h in signals.get("prompt_injection") or []
     }
+    # High-value channels first: the shared cap is exhausted in source
+    # order, so attacker-orderable file_contents hits must not starve
+    # the rules doc / PR metadata from being scanned.
     sources: list[tuple[str, str]] = [
-        *pr_context.get("file_contents", {}).items(),
-        *((h["path"], h["head"]) for h in pr_context.get("related_heads", [])),
-        *_diff_extra_lines(signals.get("diff_text", "")),
         ("<pr-title>", signals.get("title", "")),
         ("<pr-body>", signals.get("pr_body", "")),
     ]
     if pr_context.get("agents_doc"):
         sources.append(("AGENTS.md/CLAUDE.md", pr_context["agents_doc"]))
+    sources += [
+        *_diff_extra_lines(signals.get("diff_text", "")),
+        *pr_context.get("file_contents", {}).items(),
+        *((h["path"], h["head"]) for h in pr_context.get("related_heads", [])),
+    ]
     hits: list[dict[str, str]] = []
     for file, text in sources:
         for hit in mcp_tools.scan_injection_text(file, text or ""):
