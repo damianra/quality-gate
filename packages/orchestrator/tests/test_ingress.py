@@ -517,3 +517,31 @@ def test_thread_id_uses_repo_slug_not_worktree() -> None:
     tid = ingress.graph._thread_id("acme/widgets", 7)
     assert tid == "pr-review/acme/widgets/7"
     assert "qg-" not in tid
+
+
+def test_extract_event_derives_clone_url_from_slug() -> None:
+    """R4: the payload's clone_url is attacker-controlled — the event
+    always carries a URL derived from the allowlisted full_name."""
+    payload = _payload()
+    payload["repository"]["clone_url"] = "file:///etc/hostname"
+    event = ingress._extract_event(payload)
+    assert event["clone_url"] == "https://github.com/acme/widgets.git"
+
+    payload["repository"]["clone_url"] = "https://evil.example/x.git"
+    event = ingress._extract_event(payload)
+    assert event["clone_url"] == "https://github.com/acme/widgets.git"
+
+
+def test_clone_url_for_derivation(monkeypatch) -> None:
+    monkeypatch.setattr(
+        ingress.mcp_config, "GITHUB_API_URL", "https://api.github.com")
+    assert ingress._clone_url_for("acme/widgets") == \
+        "https://github.com/acme/widgets.git"
+    monkeypatch.setattr(
+        ingress.mcp_config, "GITHUB_API_URL",
+        "https://ghe.acme.com/api/v3")
+    assert ingress._clone_url_for("acme/widgets") == \
+        "https://ghe.acme.com/acme/widgets.git"
+    monkeypatch.setattr(ingress.mcp_config, "GITHUB_API_URL", "")
+    assert ingress._clone_url_for("acme/widgets") == \
+        "https://github.com/acme/widgets.git"

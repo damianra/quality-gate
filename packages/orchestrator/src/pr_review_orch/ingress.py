@@ -24,8 +24,11 @@ import shutil
 from contextlib import asynccontextmanager
 from typing import Any
 
+from urllib.parse import urlparse
+
 from fastapi import FastAPI, Request, Response
 
+from quality_gate_mcp import config as mcp_config
 from quality_gate_mcp import tools as mcp_tools
 
 from . import config, fetch, graph, logs, run_queue
@@ -71,6 +74,19 @@ _REPO_FULL_NAME_RE = re.compile(
 _HEAD_SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 
 
+def _clone_url_for(full_name: str) -> str:
+    """Clone URL derived from the allowlisted slug — never the payload's.
+
+    ``repository.clone_url`` is attacker-controlled: deriving the URL from
+    the already-validated ``full_name`` removes the confused deputy where
+    an allowed slug could pair with ``file:///…`` or a hostile host.
+    """
+    host = urlparse(mcp_config.GITHUB_API_URL).hostname or "github.com"
+    if host.startswith("api."):
+        host = host[len("api."):]
+    return f"https://{host}/{full_name}.git"
+
+
 def repo_allowed(full_name: str) -> bool:
     """Match ``owner/repo`` against ``QG_ALLOWED_REPOS`` (deny-by-default)."""
     for entry in config.ALLOWED_REPOS:
@@ -111,7 +127,7 @@ def _extract_event(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None
     return {
         "repo": full_name,
-        "clone_url": repo.get("clone_url", ""),
+        "clone_url": _clone_url_for(full_name),
         "pr_number": int(pr["number"]),
         "head_sha": head_sha,
     }
