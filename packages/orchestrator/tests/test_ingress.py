@@ -26,7 +26,10 @@ def _sig(body: bytes) -> str:
     ).hexdigest()
 
 
-def _payload(action="opened", pr=7, repo="acme/widgets", sha="abc123"):
+SHA40 = "a" * 40
+
+
+def _payload(action="opened", pr=7, repo="acme/widgets", sha=SHA40):
     return {
         "action": action,
         "pull_request": {"number": pr, "head": {"sha": sha}},
@@ -116,8 +119,24 @@ def test_extract_event_filters_non_review() -> None:
         "repo": "acme/widgets",
         "clone_url": "https://github.com/acme/widgets.git",
         "pr_number": 7,
-        "head_sha": "abc123",
+        "head_sha": SHA40,
     }
+
+
+def test_extract_event_rejects_path_shaped_repo_and_sha() -> None:
+    """R1: full_name/head_sha feed GitHub API paths — httpx normalizes
+    ``..``, so anything outside ``owner/repo`` + 40-hex is dropped."""
+    assert (
+        ingress._extract_event(_payload(repo="acme/../evil/repo"))
+        is None
+    )
+    assert ingress._extract_event(_payload(repo="acme")) is None
+    assert ingress._extract_event(_payload(repo="acme//x")) is None
+    assert ingress._extract_event(_payload(repo="acme/a b")) is None
+    assert ingress._extract_event(_payload(repo="acme/valid_repo"))         is not None
+    assert ingress._extract_event(_payload(sha="../a")) is None
+    assert ingress._extract_event(_payload(sha="zzz" + "0" * 37)) is None
+    assert ingress._extract_event(_payload(sha="b" * 40)) is not None
 
 
 def test_extract_event_skips_drafts_accepts_ready() -> None:
@@ -184,7 +203,7 @@ def test_accepted_delivery_enqueues_run(client) -> None:
     assert _wait(lambda: client["recorded"])
     key, event = client["recorded"][0]
     assert key == "acme/widgets#7"
-    assert event["head_sha"] == "abc123"
+    assert event["head_sha"] == SHA40
 
 
 def test_duplicate_delivery_deduped(client) -> None:

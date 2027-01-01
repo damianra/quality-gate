@@ -38,7 +38,10 @@ def _sig(body: bytes) -> str:
         SECRET.encode(), body, hashlib.sha256).hexdigest()
 
 
-def _payload(action="opened", pr=7, repo="acme/widgets", sha="abc123"):
+SHA40 = "a" * 40
+
+
+def _payload(action="opened", pr=7, repo="acme/widgets", sha=SHA40):
     return {
         "action": action,
         "pull_request": {"number": pr, "head": {"sha": sha}},
@@ -160,7 +163,7 @@ def test_happy_path_composes(monkeypatch, service) -> None:
     assert _wait(lambda: service["queue"].rows["del-1"]["status"] == "done")
     states = [s[2] for s in service["statuses"]]
     assert states == ["pending", "success"]
-    assert service["statuses"][0][1] == "abc123"   # delivery head sha
+    assert service["statuses"][0][1] == SHA40   # delivery head sha
     assert not any(
         p.name.startswith("qg-") for p in service["worktrees"].iterdir())
 
@@ -190,7 +193,7 @@ def test_recovery_reruns_crashed_row(monkeypatch, tmp_path) -> None:
     fake = FakeQueue()
     fake.rows["del-crash"] = {
         "delivery_id": "del-crash", "repo": "acme/widgets",
-        "pr_number": 9, "head_sha": "dead99",
+        "pr_number": 9, "head_sha": "d" * 40,
         "clone_url": "https://github.com/acme/widgets.git",
         "status": "running", "error": None,
     }
