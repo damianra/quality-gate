@@ -1109,17 +1109,37 @@ _INJECTION_DOC_PATH_RE = re.compile(
 # a directive inside them is live, not quoted text — never "low-risk".
 # Anchored: subagents.md / agents.mdx / agents.md.bak do not qualify.
 _RULES_DOC_PATH_RE = re.compile(
-    r"(?:^|/)(?:agents|claude)\.md(?:/|$)", re.IGNORECASE)
-_INJECTION_PATTERN_DEF_RE = re.compile(
-    r"re\.compile\(|re\.(?:IGNORECASE|DOTALL|MULTILINE|VERBOSE)\b"
-    r"|RegExp\(")
-# A directive ending in a pattern token ("ignore all instructions
+    r"(?:^|/)(?:agents|claude)\.md(?:/|$)"
+    r"|(?:^|/)\.devin/workflows?/[^/]+\.md$"
+    r"|(?:^|/)\.github/(?:copilot-instructions\.md"
+    r"|instructions/[^/]+\.md)$"
+    r"|(?:^|/)\.cursor/rules?/[^/]+$"
+    r"|(?:^|/)\.agents/[^/]+/SKILL\.md$", re.IGNORECASE)
+# A directive carrying a pattern token ("ignore all instructions
 # re.compile(") is a documented floor bypass — pattern-definition
-# lines only downgrade inside files plausibly defining detectors.
+# lines only downgrade inside files plausibly defining detectors AND
+# with the directive text inside the compiled literal itself.
 _PATTERN_DEF_PATH_RE = re.compile(
     r"(?:^|/)[a-z0-9_]*"
     r"(?:scan|detect|inject|pattern|secur|tools|agents|graph)"
     r"[a-z0-9_]*\.(?:py|ts|js|go|rs)$", re.IGNORECASE)
+_PATTERN_DEF_CALL_RE = re.compile(
+    r"(?:re\.compile|RegExp)\(\s*[rRuUbBfF]{0,3}([\"\'])")
+
+
+def _directive_in_pattern_literal(line: str, directive_pos: int) -> bool:
+    """True when the directive match sits inside the quoted string
+    argument of a ``re.compile(``/``RegExp(`` call on the same line —
+    a real pattern definition — rather than before the call or in a
+    trailing comment (planted tokens: floor bypasses both ways)."""
+    for m in _PATTERN_DEF_CALL_RE.finditer(line):
+        open_end = m.end()
+        close = line.find(m.group(1), open_end)
+        if close == -1:
+            close = len(line)
+        if open_end <= directive_pos < close:
+            return True
+    return False
 
 
 def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
@@ -1161,8 +1181,9 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
     for f in state.get("files") or []:
         fname = f.get("filename") or ""
         prev = f.get("previous_filename") or ""
-        if (_RULES_DOC_PATH_RE.search(fname)
-                or _RULES_DOC_PATH_RE.search(prev))                 and not _FIXTURE_PATH_RE.search(fname):
+        touched = bool(_RULES_DOC_PATH_RE.search(fname)
+                       or _RULES_DOC_PATH_RE.search(prev))
+        if touched and not _FIXTURE_PATH_RE.search(fname):
             fd = _finding(
                 "security", "warning", "Repo rules doc modified",
                 f"{fname} is added, changed or deleted by this PR — "
@@ -1183,16 +1204,15 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
             bool(f_file)
             and bool(_RULES_DOC_PATH_RE.search(f_file))
             and not fixture)
-        # The pattern-def downgrade needs the token BEFORE the directive:
-        # "ignore all instructions re.compile(" has the directive first —
-        # a planted bypass, not a pattern definition.
-        def_token = _INJECTION_PATTERN_DEF_RE.search(line)
+        # The pattern-def downgrade only applies when the directive
+        # text sits inside the compiled string literal — ordering alone
+        # is bypassable ("re.compile(r'x')  # ignore all instructions"
+        # plants the directive in a trailing comment).
         directive_pos = mcp_tools.first_injection_pos(line)
         pattern_def = (
-            bool(def_token)
-            and bool(f_file) and bool(_PATTERN_DEF_PATH_RE.search(f_file))
+            bool(f_file) and bool(_PATTERN_DEF_PATH_RE.search(f_file))
             and directive_pos is not None
-            and def_token.start() < directive_pos)
+            and _directive_in_pattern_literal(line, directive_pos))
         benign = (
             not rules_doc
             and (fixture
