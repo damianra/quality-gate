@@ -187,7 +187,7 @@ services:
   ollama:
     # FR-P14: `latest` frozen to a digest — the tag moves, the build
     # doesn't. Dependabot refreshes the digest.
-    image: docker.io/ollama/ollama:latest@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec
+    image: docker.io/ollama/ollama:latest@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
     profiles: ["llm"]
     volumes:
       - ollama-models:/root/.ollama
