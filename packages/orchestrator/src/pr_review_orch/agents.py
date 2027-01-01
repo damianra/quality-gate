@@ -1104,6 +1104,11 @@ _FIXTURE_PATH_RE = re.compile(
 # self-matches otherwise).
 _INJECTION_DOC_PATH_RE = re.compile(
     r"\.md$|(?:^|/)docs?/", re.IGNORECASE)
+# Rules docs are the exception to the doc-benign rule: AGENTS.md /
+# CLAUDE.md contents are fed to the reviewer as quasi-instructions, so
+# a directive inside them is live, not quoted text — never "low-risk".
+_RULES_DOC_PATH_RE = re.compile(
+    r"(?:agents|claude)\.md", re.IGNORECASE)
 _INJECTION_PATTERN_DEF_RE = re.compile(
     r"re\.compile\(|re\.(?:IGNORECASE|DOTALL|MULTILINE|VERBOSE)\b"
     r"|RegExp\(")
@@ -1161,9 +1166,12 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
     for hit in s.get("prompt_injection", []):
         f_file, line = hit.get("file"), hit.get("line", "")
         benign = (
-            (f_file and _FIXTURE_PATH_RE.search(f_file))
-            or (f_file and _INJECTION_DOC_PATH_RE.search(f_file))
-            or _INJECTION_PATTERN_DEF_RE.search(line)
+            not (f_file and _RULES_DOC_PATH_RE.search(f_file))
+            and (
+                (f_file and _FIXTURE_PATH_RE.search(f_file))
+                or (f_file and _INJECTION_DOC_PATH_RE.search(f_file))
+                or _INJECTION_PATTERN_DEF_RE.search(line)
+            )
         )
         findings.append(_finding(
             "security",
