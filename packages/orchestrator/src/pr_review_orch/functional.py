@@ -26,7 +26,7 @@ import yaml
 
 from quality_gate_mcp import tools as mcp_tools
 
-from . import config, sandbox
+from . import config, sandbox, scope
 
 logger = logging.getLogger("pr-review-orch")
 
@@ -65,8 +65,9 @@ def _validate_step(raw: Any, index: int) -> dict[str, Any]:
 def load_contract(repo: Path) -> tuple[list[dict[str, Any]], str | None]:
     """Read ``quality-gate.yaml``. Returns (steps, error) — error set when
     the file exists but is malformed (caller falls back to autodetect)."""
-    path = repo / CONTRACT_NAME
-    if not path.exists():
+    root = repo.resolve()
+    path = scope.inside_repo(root, repo / CONTRACT_NAME)
+    if path is None or not path.exists():
         return [], None
     try:
         data = yaml.safe_load(path.read_text()) or {}

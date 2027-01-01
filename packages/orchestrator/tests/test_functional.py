@@ -188,3 +188,16 @@ def test_functional_malformed_contract_warns_and_autodetects(
     titles = [f["title"] for f in out["findings"]]
     assert "Functional contract malformed" in titles
     assert out["processes"][0]["name"] == "test-pyproject"
+
+
+def test_contract_symlink_not_read(tmp_path):
+    """R2: a symlinked quality-gate.yaml must not leak host files — the
+    YAMLError text embeds the offending source line into a posted finding."""
+    outside = tmp_path / "host-secret.txt"
+    outside.write_text("TOP-SECRET-HOST-DATA: {{{invalid yaml\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "quality-gate.yaml").symlink_to(outside)
+
+    steps, err = functional.load_contract(repo)
+    assert steps == [] and err is None  # treated as absent, not malformed

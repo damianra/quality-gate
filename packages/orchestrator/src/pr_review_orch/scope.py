@@ -53,7 +53,7 @@ _SKIP_DIRS = {
 _MAX_SCAN_FILES = 5000
 
 
-def _inside_repo(repo: Path, path: Path) -> Path | None:
+def inside_repo(repo: Path, path: Path) -> Path | None:
     """``path`` resolved, or ``None`` when it escapes ``repo``.
 
     PR-controlled trees can carry symlinks (leaf or parent) and diff
@@ -110,7 +110,7 @@ def find_dependents(repo_path: str, changed_files: list[str]) -> list[str]:
         rel = path.relative_to(repo).as_posix()
         if rel in changed:
             continue
-        resolved = _inside_repo(repo, path)
+        resolved = inside_repo(repo, path)
         if resolved is None or not resolved.is_file():
             continue
         if resolved.suffix not in _SCAN_EXTS:
@@ -127,7 +127,7 @@ def find_dependents(repo_path: str, changed_files: list[str]) -> list[str]:
             for spec in m.groups()
             if spec
         ]
-        ext = path.suffix
+        ext = resolved.suffix
         if ext == ".go":
             specs += [m.group(1) for m in _GO_IMPORT_RE.finditer(text)]
         elif ext == ".rs":
@@ -167,7 +167,7 @@ def build_pr_context(
 
     agents_doc = None
     for name in ("AGENTS.md", "CLAUDE.md"):
-        doc_path = _inside_repo(repo, repo / name)
+        doc_path = inside_repo(repo, repo / name)
         try:
             if doc_path is not None and doc_path.is_file():
                 agents_doc = doc_path.read_text(
@@ -192,7 +192,7 @@ def build_pr_context(
         rel = f["filename"]
         if f.get("status") == "removed":
             continue  # deleted files have no current content to attach
-        path = _inside_repo(repo, repo / rel)
+        path = inside_repo(repo, repo / rel)
         if path is None:
             continue
         try:
@@ -211,7 +211,7 @@ def build_pr_context(
     for rel in related[: config.RELATED_HEAD_FILES]:
         if budget <= 0:
             break
-        path = _inside_repo(repo, repo / rel)
+        path = inside_repo(repo, repo / rel)
         if path is None:
             continue
         try:
