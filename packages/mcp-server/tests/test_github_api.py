@@ -115,3 +115,12 @@ def test_repo_path_segments_are_shape_checked() -> None:
         gh.create_issue_comment("acme/a b", 1, "body")
     # valid shapes reach the transport
     gh.create_commit_status("acme/widgets", "a" * 40, "success")
+
+
+def test_client_omits_auth_header_without_token() -> None:
+    """R6: an empty GITHUB_TOKEN must not produce `Authorization: Bearer ` —
+    some edge proxies log or mishandle the empty header."""
+    gh = GitHubClient(token="")
+    assert "Authorization" not in gh._client.headers
+    gh2 = GitHubClient(token="t0k")
+    assert gh2._client.headers["Authorization"] == "Bearer t0k"

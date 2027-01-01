@@ -545,3 +545,16 @@ def test_clone_url_for_derivation(monkeypatch) -> None:
     monkeypatch.setattr(ingress.mcp_config, "GITHUB_API_URL", "")
     assert ingress._clone_url_for("acme/widgets") == \
         "https://github.com/acme/widgets.git"
+
+
+def test_extract_event_non_numeric_pr_number_drops() -> None:
+    """R5: a non-numeric PR number must drop the event, not raise -> 500
+    (GitHub would retry the delivery forever)."""
+    for bad in ("abc", "7x", {"n": 7}, [7], 7.5):
+        payload = _payload()
+        payload["pull_request"]["number"] = bad
+        event = ingress._extract_event(payload)
+        if bad == 7.5:
+            assert event["pr_number"] == 7  # int() truncation is fine
+        else:
+            assert event is None
