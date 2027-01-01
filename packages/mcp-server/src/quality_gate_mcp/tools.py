@@ -288,17 +288,6 @@ _INJECTION_RES = [
 ]
 
 
-def first_injection_pos(line: str) -> int | None:
-    """Lowest match start over the injection patterns, or None.
-
-    Used to re-scan a line after masking compiled-literal spans, so a
-    decoy literal cannot hide a second directive on the same line.
-    """
-    starts = [m.start() for rx in _INJECTION_RES
-              if (m := rx.search(line))]
-    return min(starts) if starts else None
-
-
 def injection_match_spans(line: str) -> list[tuple[int, int]]:
     """(start, end) spans of every injection-pattern match on a line.
 

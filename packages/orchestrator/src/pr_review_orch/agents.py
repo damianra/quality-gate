@@ -702,6 +702,14 @@ def choose_agents(signals: dict[str, Any], files: list[dict[str, Any]]) -> list[
         or signals.get("new_dependencies")
         or signals.get("config_churn")
         or signals.get("prompt_injection")
+        # R7: rules-doc edits always route to security — the
+        # provenance finding is content-independent and must not
+        # depend on which vendored scanners are enabled.
+        or any(
+            _RULES_DOC_PATH_RE.search(f.get("filename") or "")
+            or _RULES_DOC_PATH_RE.search(
+                f.get("previous_filename") or "")
+            for f in files)
         # FR-O29: the vendored scanners have their own trigger surface
         # (any changed file for gitleaks) — without this the toolchain
         # would be dead code on signal-free diffs.
@@ -1112,7 +1120,7 @@ _RULES_DOC_PATH_RE = re.compile(
     r"(?:^|/)(?:agents|claude)\.md(?:/|$)"
     r"|(?:^|/)(?:gemini\.md|claude\.local\.md|agents\.override\.md"
     r"|\.cursorrules|\.windsurfrules|\.clinerules|\.goosehints"
-    r"|\.aider\.conf\.yml)$"
+    r"|\.aider\.conf\.ya?ml)$"
     r"|(?:^|/)\.devin/(?:[^/]+/)*[^/]+$"
     r"|(?:^|/)\.github/(?:copilot-instructions\.md"
     r"|(?:instructions|prompts)/(?:[^/]+/)*[^/]+\.mdc?)$"
@@ -1127,8 +1135,8 @@ _RULES_DOC_PATH_RE = re.compile(
     # appearing; unknown channels degrade to the doc-benign rule,
     # which is the accepted residual for this tripwire.
     , re.IGNORECASE)
-# A directive carrying a pattern token ("ignore all instructions
-# re.compile(") is a documented floor bypass — pattern-definition
+# A directive carrying a pattern token (e.g. an "ignore instructions"
+# line ending in a compile call) is a documented floor bypass — pattern-definition
 # lines only downgrade inside files plausibly defining detectors AND
 # with the directive text inside the compiled literal itself.
 _PATTERN_DEF_PATH_RE = re.compile(

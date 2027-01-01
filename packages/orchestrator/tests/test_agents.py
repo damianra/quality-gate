@@ -1699,7 +1699,6 @@ def test_nested_skill_md_is_a_rules_doc():
 
 
 
-
 def test_directive_shaped_literals_are_not_pattern_def():
     """Round-5: a plain-English literal with no regex syntax is a
     directive in a string costume — keeps warning; concatenated
@@ -1723,6 +1722,7 @@ def test_directive_shaped_literals_are_not_pattern_def():
     hits = [f for f in out["findings"]
             if f["title"].startswith("Possible prompt-injection attempt")]
     assert [f["severity"] for f in hits] == ["warning"] * 3
+
 
 def test_real_pattern_literal_still_downgrades():
     """The legitimate case survives: a pattern-shaped literal in a
@@ -1791,3 +1791,19 @@ def test_sibling_metachar_cannot_legitimize_directive_literal():
     hits = [f for f in out["findings"]
             if f["title"].startswith("Possible prompt-injection attempt")]
     assert hits and hits[0]["severity"] == "warning"
+
+
+def test_rules_doc_edit_routes_to_security_without_scanner_trigger(
+        monkeypatch):
+    """Round-8 warning: provenance is content-independent — a rules-doc
+    PR must activate the security agent even when no signal or vendored
+    scanner would trigger it (e.g. QG_SEC_TOOLS without gitleaks)."""
+    monkeypatch.setattr(agents.sectools, "triggered",
+                        lambda _names: False)
+    files = [{"filename": "AGENTS.md", "status": "modified"}]
+    assert "security" in agents.choose_agents({}, files)
+    assert "security" in agents.choose_agents(
+        {}, [{"filename": "docs/x.md",
+              "previous_filename": ".claude/commands/review.md"}])
+    assert "security" not in agents.choose_agents(
+        {}, [{"filename": "src/app.py"}])
