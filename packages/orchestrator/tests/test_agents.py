@@ -1458,3 +1458,38 @@ def test_audit_command_rejects_traversal_manifest(monkeypatch, tmp_path):
     res = agents._audit_command(
         ["../x/requirements.txt"], repo)
     assert res is None
+
+
+def test_synthesizer_floors_verdict_on_injection_hit():
+    """R7: a warning-level injection finding floors the verdict — a PR
+    that tried to subvert the reviewers must not approve."""
+    state = _state(findings=[
+        {"agent": "security", "severity": "warning",
+         "title": "Possible prompt-injection attempt", "detail": "x"},
+    ])
+    out = synthesizer_node(state)
+    assert out["verdict"]["approve"] is False
+    assert "floored" in out["verdict"]["summary"]
+
+
+def test_synthesizer_benign_injection_does_not_floor():
+    """FR-O25: doc/quoted-text hits downgrade to info — no floor."""
+    state = _state(findings=[
+        {"agent": "security", "severity": "info",
+         "title": "Possible prompt-injection attempt (low-risk context)",
+         "detail": "x"},
+    ])
+    out = synthesizer_node(state)
+    assert out["verdict"]["approve"] is True
+
+
+def test_security_flags_modified_rules_doc():
+    """R7 provenance: a PR that adds/modifies AGENTS.md rewrites its
+    own review context — deterministic warning."""
+    state = _state()
+    state["files"] = [{"filename": "AGENTS.md"}, {"filename": "app.py"}]
+    state["signals"] = {}
+    out = agents.security_specialist(state)
+    hits = [f for f in out["findings"]
+            if f["title"] == "Repo rules doc modified"]
+    assert len(hits) == 1 and hits[0]["file"] == "AGENTS.md"

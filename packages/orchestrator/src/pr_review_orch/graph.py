@@ -198,6 +198,20 @@ def synthesizer_node(state: PRReviewState) -> dict[str, Any]:
     blockers = [f for f in findings if f["severity"] == "blocker"]
     approve = not blockers
 
+    # Verdict floor (R7): a detected injection attempt can never
+    # approve. The finding stays warning-level (FR-O25 — quoted doc
+    # text is a legit hit), but a gate must not pass a PR that tried
+    # to subvert its reviewers even if no model flagged a blocker.
+    injection_hit = any(
+        f.get("agent") == "security"
+        and str(f.get("title", "")).startswith(
+            "Possible prompt-injection attempt")
+        and f.get("severity") == "warning"
+        for f in findings)
+    floored = approve and injection_hit
+    if floored:
+        approve = False
+
     # FR-O32: SARIF artifact mirrors the deduped list — additive, a
     # write failure surfaces as an error entry, never a run failure.
     errors_update: list[str] = []
@@ -233,6 +247,8 @@ def synthesizer_node(state: PRReviewState) -> dict[str, Any]:
         f"{len(findings)} finding(s): {len(blockers)} blocker(s), "
         f"{sum(1 for f in findings if f['severity'] == 'warning')} warning(s), "
         f"{sum(1 for f in findings if f['severity'] == 'info')} info."
+        + (" Prompt-injection attempt detected — verdict floored to "
+           "changes required." if floored else "")
     )
     # Optional orchestrator (harness role) summary — recorded in
     # llm_calls BEFORE the report is built so it persists in metrics.
