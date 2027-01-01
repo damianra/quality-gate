@@ -1110,11 +1110,14 @@ _INJECTION_DOC_PATH_RE = re.compile(
 # Anchored: subagents.md / agents.mdx / agents.md.bak do not qualify.
 _RULES_DOC_PATH_RE = re.compile(
     r"(?:^|/)(?:agents|claude)\.md(?:/|$)"
-    r"|(?:^|/)\.devin/workflows?/[^/]+\.md$"
+    r"|(?:^|/)\.devin/workflows?/(?:[^/]+/)*[^/]+\.md$"
     r"|(?:^|/)\.github/(?:copilot-instructions\.md"
-    r"|instructions/[^/]+\.md)$"
-    r"|(?:^|/)\.cursor/rules?/[^/]+$"
-    r"|(?:^|/)\.agents/[^/]+/SKILL\.md$", re.IGNORECASE)
+    r"|(?:instructions|prompts)/(?:[^/]+/)*[^/]+\.md)$"
+    r"|(?:^|/)\.cursor/rules?/(?:[^/]+/)*[^/]+$"
+    r"|(?:^|/)\.agents/(?:[^/]+/)*SKILL\.md$"
+    r"|(?:^|/)\.claude/(?:settings|commands)/(?:[^/]+/)*[^/]+$"
+    r"|(?:^|/)\.windsurf/(?:[^/]+/)*[^/]+$"
+    r"|(?:^|/)[^/]*\.instructions\.md$", re.IGNORECASE)
 # A directive carrying a pattern token ("ignore all instructions
 # re.compile(") is a documented floor bypass — pattern-definition
 # lines only downgrade inside files plausibly defining detectors AND
@@ -1127,19 +1130,20 @@ _PATTERN_DEF_CALL_RE = re.compile(
     r"(?:re\.compile|RegExp)\(\s*[rRuUbBfF]{0,3}([\"\'])")
 
 
-def _directive_in_pattern_literal(line: str, directive_pos: int) -> bool:
-    """True when the directive match sits inside the quoted string
-    argument of a ``re.compile(``/``RegExp(`` call on the same line —
-    a real pattern definition — rather than before the call or in a
-    trailing comment (planted tokens: floor bypasses both ways)."""
+def _outside_literal_has_directive(line: str) -> bool:
+    """Mask every compiled-literal span, then re-scan — True when a
+    directive survives outside the quotes. Kills the decoy-literal
+    bypass: a genuine ``re.compile(r"ignore all...")`` next to a
+    payloaded trailing comment no longer downgrades."""
+    chars = list(line)
     for m in _PATTERN_DEF_CALL_RE.finditer(line):
         open_end = m.end()
         close = line.find(m.group(1), open_end)
         if close == -1:
             close = len(line)
-        if open_end <= directive_pos < close:
-            return True
-    return False
+        for i in range(open_end, close):
+            chars[i] = " "
+    return mcp_tools.first_injection_pos("".join(chars)) is not None
 
 
 def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
@@ -1181,9 +1185,12 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
     for f in state.get("files") or []:
         fname = f.get("filename") or ""
         prev = f.get("previous_filename") or ""
-        touched = bool(_RULES_DOC_PATH_RE.search(fname)
-                       or _RULES_DOC_PATH_RE.search(prev))
-        if touched and not _FIXTURE_PATH_RE.search(fname):
+        touched = bool(
+            _RULES_DOC_PATH_RE.search(fname)
+            and not _FIXTURE_PATH_RE.search(fname)) or bool(
+            _RULES_DOC_PATH_RE.search(prev)
+            and not _FIXTURE_PATH_RE.search(prev))
+        if touched:
             fd = _finding(
                 "security", "warning", "Repo rules doc modified",
                 f"{fname} is added, changed or deleted by this PR — "
@@ -1204,15 +1211,12 @@ def security_specialist(state: dict[str, Any]) -> dict[str, Any]:
             bool(f_file)
             and bool(_RULES_DOC_PATH_RE.search(f_file))
             and not fixture)
-        # The pattern-def downgrade only applies when the directive
-        # text sits inside the compiled string literal — ordering alone
-        # is bypassable ("re.compile(r'x')  # ignore all instructions"
-        # plants the directive in a trailing comment).
-        directive_pos = mcp_tools.first_injection_pos(line)
+        # The pattern-def downgrade only applies when no directive
+        # survives outside compiled string literals — masking is
+        # ordering-proof against both plant directions.
         pattern_def = (
             bool(f_file) and bool(_PATTERN_DEF_PATH_RE.search(f_file))
-            and directive_pos is not None
-            and _directive_in_pattern_literal(line, directive_pos))
+            and not _outside_literal_has_directive(line))
         benign = (
             not rules_doc
             and (fixture
